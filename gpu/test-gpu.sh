@@ -11,6 +11,8 @@
 # on exit. Per-test logs are kept in $LOG_DIR (created if missing). A test
 # that needs the network (the apt pin against the live repos) is SKIPped, not
 # failed, when there is none.
+# Each start must also show the metrics beacon: MESA_METRICS lines in
+# `docker logs` from one mesa-metrics.sh process that runs as UID 1000.
 # TEST_KERAS=1 also runs keras3 in its per-user reticulate env on the GPU
 # (default build only; downloads ~13 GB of TensorFlow/CUDA wheels).
 set -uo pipefail
@@ -112,6 +114,35 @@ xgb_ok() { # device=cuda in the model config and no silent CPU fallback warning
 root_ok() {
     ollama_as_rstudio "$1" || { echo "ollama serve is not running as rstudio"; return 1; }
     rx "$1" mesa-gpu-check
+}
+# The analysis-monitor beacon (mesa-metrics.sh, started by run.sh) prints a
+# MESA_METRICS line to the container log at start and then every 10 s.
+beacons() { # container -> "uid pid" per beacon: its own /bin/sh only, not the short-lived $(...) subshells it forks
+    docker top "$1" -eo uid,pid,ppid,args | awk 'NR > 1 && $4 == "/bin/sh" && $5 == "/usr/local/bin/mesa-metrics.sh" {
+        u[$2] = $1; pp[$2] = $3 } END { for (k in pp) if (!(pp[k] in pp)) print u[k], k }'
+}
+beacon_ok() { # container gpu|nogpu: log line with the expected "gpus", exactly one beacon, uid 1000 (rstudio)
+    local c=$1 want=$2 line="" b n rc=0
+    for _ in $(seq 1 15); do   # up to ~30 s for the newest line to show what this start expects
+        line=$(docker logs "$c" 2>&1 | grep '^MESA_METRICS v1 {' | tail -1)
+        case "$want:$line" in gpu:*'"gpus":[{'*|nogpu:*'"gpus":[]}') break ;; esac
+        sleep 2
+    done
+    b=$(beacons "$c"); [ "$(grep -c . <<<"$b")" = 1 ] || { sleep 3; b=$(beacons "$c"); }
+    n=$(grep -c . <<<"$b")
+    echo "newest MESA_METRICS line in docker logs: ${line:-none}"
+    echo "beacon processes (uid pid): $(tr '\n' ' ' <<<"${b:-none}")"
+    case "$want:$line" in
+        *:) echo "no '^MESA_METRICS v1 {' line in docker logs within 30 s"; rc=1 ;;
+        gpu:*'"gpus":[{'*|nogpu:*'"gpus":[]}') echo "\"gpus\" in that line: $(grep -o '"util":' <<<"$line" | wc -l) GPU(s)" ;;
+        gpu:*) echo "started with a GPU, but \"gpus\" in the newest MESA_METRICS line is empty"; rc=1 ;;
+        *) echo "started without a GPU, but \"gpus\" in the newest MESA_METRICS line is not []"; rc=1 ;;
+    esac
+    if [ "$n" != 1 ]; then echo "expected exactly one beacon process, found $n"; rc=1
+    elif [ "${b%% *}" != 1000 ]; then echo "the beacon runs as uid ${b%% *}, not 1000 (rstudio)"; rc=1
+    else echo "one beacon process, uid 1000"; fi
+    [ "$rc" = 0 ] && echo "MESA_METRICS v1 on the container log, $(grep -o '"util":' <<<"$line" | wc -l) GPU(s) in \"gpus\"; one beacon, uid 1000"
+    return "$rc"
 }
 # docker/kubectl exec shells do not descend from the entrypoint: /etc/bash.bashrc
 # must give a non-login interactive shell the same forward-compat decision as
@@ -302,6 +333,8 @@ else
 fi
 check "T2 rserver + Ollama (uid 1000)" "$LOG_DIR/t2-procs.log" "see log" -- procs_ok "$vice"
 [ "${STATUS[-1]}" = pass ] && DETAILS[-1]="$(last_line "$LOG_DIR/t2-procs.log")"
+check "T2 metrics beacon (uid 1000)" "$LOG_DIR/t2-beacon.log" "see log" -- beacon_ok "$vice" gpu
+[ "${STATUS[-1]}" = pass ] && DETAILS[-1]="$(last_line "$LOG_DIR/t2-beacon.log")"
 check "T2 landing screen" "$LOG_DIR/t2-motd.log" "/etc/motd shows the CPU splash + GPU panel" -- motd_ok "$vice"
 check "T2 exec shell forward-compat env" "$LOG_DIR/t2-exec-shell.log" "see log" -- exec_shell_ok "$vice"
 [ "${STATUS[-1]}" = pass ] && DETAILS[-1]="$(head -1 "$LOG_DIR/t2-exec-shell.log" | cut -c1-200)"
@@ -361,6 +394,8 @@ if [ "$rc" = 1 ] && grep -q 'no NVIDIA GPU in this container' "$LOG_DIR/t5-gpu-c
 else
     record "T5 mesa-gpu-check without GPU" fail "exit $rc (log: $LOG_DIR/t5-gpu-check.log)"
 fi
+check "T5 metrics beacon without GPU" "$LOG_DIR/t5-beacon.log" "see log" -- beacon_ok "$nogpu" nogpu
+[ "${STATUS[-1]}" = pass ] && DETAILS[-1]="$(last_line "$LOG_DIR/t5-beacon.log")"
 
 # ---------------------------------------------------------------------------
 say "T6 root start (local make run-gpu): Ollama runs as rstudio"
@@ -370,6 +405,8 @@ if msg=$(wait_http "$root" "$port"); then record "T6 root start: nginx :80" pass
 else record "T6 root start: nginx :80" fail "$msg"; docker logs "$root" >"$LOG_DIR/t6-root-docker.log" 2>&1; fi
 check "T6 Ollama as rstudio + gpu-check" "$LOG_DIR/t6-root.log" "see log" -- root_ok "$root"
 [ "${STATUS[-1]}" = pass ] && DETAILS[-1]="ollama serve runs as rstudio; mesa-gpu-check $(sed 's/\x1b\[[0-9;]*m//g' "$LOG_DIR/t6-root.log" | grep 'Summary' | sed 's/== Summary: //')"
+check "T6 metrics beacon as rstudio" "$LOG_DIR/t6-beacon.log" "see log" -- beacon_ok "$root" gpu
+[ "${STATUS[-1]}" = pass ] && DETAILS[-1]="$(last_line "$LOG_DIR/t6-beacon.log")"
 
 # ---------------------------------------------------------------------------
 say "T7 MESA MCP stack"
