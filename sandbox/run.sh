@@ -3,6 +3,8 @@
 # and rserver (127.0.0.1:8787) all run as UID 1000 (rstudio); everything that
 # the stock image kept under /var/run or /var/log goes to /tmp.
 set -u
+# MESA analysis-monitor beacon: a MESA_METRICS line every 10 s on the container log
+if [ -x /usr/local/bin/mesa-metrics.sh ]; then /usr/local/bin/mesa-metrics.sh </dev/null & fi
 (cd ~ && source /usr/local/bin/mesa-init.sh)
 
 mkdir -p /tmp/rstudio-server/db /tmp/nginx

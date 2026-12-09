@@ -18,6 +18,7 @@ Built from the `latest` image in [cyverse-vice/rstudio-geospatial](https://githu
 | **AI Verde** | `aiverde-setup` helper wires OpenCode + Claude Code (via `ccr`) to `https://llm-api.cyverse.ai` |
 | **CyVerse data** | GoCommands (`gocmd`), iRODS config, `s3fs`/OSN mounts (`osn-mount.sh`), AWS CLI |
 | **Dev** | GitHub CLI (`gh`), Git Credential Manager, Go 1.25, Node.js 22 |
+| **Usage metrics** | `mesa-metrics.sh` beacon: one `MESA_METRICS v1 {...}` line every 10 s on the container log (CPU, memory, network, disk, GPU), read by the MESA Portal's Analyses → Monitor → Usage tab. Runs as `rstudio`, opens no port; the container environment variable `MESA_METRICS_DISABLE=1` (a DE app *Environment Variable* parameter, or `docker run -e`) turns it off |
 
 Base image: `ghcr.io/rocker-org/geospatial:latest` (Ubuntu 24.04). RStudio runs as `rstudio` (uid 1000); working dir `/home/rstudio/data-store`. The agent CLIs are on `PATH` in RStudio terminals and in R (`system("claude --version")`) via `Renviron.site`.
 
@@ -215,7 +216,8 @@ The Dockerfile copies all config/asset files *after* the heavy layers, so editin
 ```
 latest/
   Dockerfile                    image definition (rocker geospatial + MESA agentic stack)
-  run.sh                        container entrypoint (mesa-init as rstudio, renders nginx.conf, runs supervisord)
+  run.sh                        container entrypoint (starts the metrics beacon, mesa-init as rstudio, renders nginx.conf, runs supervisord)
+  mesa-metrics.sh               metrics beacon (/usr/local/bin), an unmodified copy of deploy/vice/mesa-metrics.sh in idss-mesa/mesa-portal; the sandbox tags start it from sandbox/run.sh
   nginx.conf.tmpl               gomplate template: nginx :80 → rserver 127.0.0.1:8787
   rserver.conf                  RStudio Server config (auth-none)
   supervisor-*.conf             supervisord programs for nginx and rserver

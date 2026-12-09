@@ -4,6 +4,15 @@
 # supervisord runs nginx (:80) in front of rserver (127.0.0.1:8787).
 [ "$(id -u)" = 0 ] && SUDO= || SUDO=sudo
 
+# MESA analysis-monitor beacon: a MESA_METRICS line every 10 s on the container log
+if [ -x /usr/local/bin/mesa-metrics.sh ]; then
+    if [ "$(id -u)" = 0 ] && id rstudio >/dev/null 2>&1; then
+        setpriv --reuid=rstudio --regid=rstudio --init-groups /usr/local/bin/mesa-metrics.sh </dev/null &
+    else
+        /usr/local/bin/mesa-metrics.sh </dev/null &
+    fi
+fi
+
 # iRODS env, Data Store dotfiles (.gitconfig/.aws/.ssh), .env files, OSN mounts,
 # written into rstudio's home (upstream wrote these into /root)
 if [ "$(id -un)" = rstudio ]; then

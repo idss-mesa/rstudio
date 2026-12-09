@@ -198,6 +198,7 @@ COPY supervisor-rstudio.conf /etc/supervisor/conf.d/rstudio.conf
 COPY --chmod=755 01-custom /etc/motd
 COPY mesa-prompt.sh /etc/profile.d/mesa-prompt.sh
 COPY --chmod=755 run.sh /usr/local/bin/run.sh
+COPY --chmod=755 mesa-metrics.sh /usr/local/bin/mesa-metrics.sh
 COPY --chmod=755 mesa-init.sh /usr/local/bin/mesa-init.sh
 COPY --chmod=755 osn-mount.sh /usr/local/bin/osn-mount.sh
 COPY --chmod=755 configs/aiverde-setup.sh /usr/local/bin/aiverde-setup
